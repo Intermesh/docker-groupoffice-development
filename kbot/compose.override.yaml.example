@@ -11,7 +11,9 @@
 services:
   groupoffice:
     # The kbot image: the dev image below plus Claude Code, git and jq.
-    build: !override
+    # (No !override here: older Compose versions mis-parse it on a mapping,
+    # and a normal merge replaces context and dockerfile anyway.)
+    build:
       context: ./kbot
       dockerfile: Dockerfile
       additional_contexts:

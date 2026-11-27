@@ -1,0 +1,51 @@
+# Server override for kbot on "tools". Copy it to the root of the checkout:
+#
+#   cp kbot/compose.override.yaml.example compose.override.yaml
+#
+# compose.override.yaml is gitignored, so developers' machines are not
+# affected. See kbot/README.md.
+#
+# Set KBOT_UID and KBOT_GID below to the IDs of the host user that owns the
+# checkout (`id -u`, `id -g`).
+
+services:
+  groupoffice:
+    # The kbot image: the dev image below plus Claude Code, git and jq.
+    build: !override
+      context: ./kbot
+      dockerfile: Dockerfile
+      additional_contexts:
+        # "FROM base" in kbot/Dockerfile is the image of this service
+        base: service:groupoffice-base
+      args:
+        KBOT_UID: 1000
+        KBOT_GID: 1000
+    image: groupoffice-kbot
+    # Only reachable from the server itself (use an ssh tunnel to look at it).
+    ports: !override
+      - "127.0.0.1:8080:80"
+
+  # The normal dev image, only built as the base of the kbot image. The profile
+  # keeps `docker compose up` from starting it.
+  groupoffice-base:
+    build:
+      context: ./groupoffice
+      # testing.Dockerfile for src/master; twentysixzero.Dockerfile for 26.0
+      dockerfile: testing.Dockerfile
+    image: groupoffice-kbot-base
+    profiles: ["build-only"]
+
+  db:
+    ports: !override
+      - "127.0.0.1:8306:3306"
+
+  mailserver:
+    ports: !override
+      - "127.0.0.1:143:143"
+      - "127.0.0.1:4190:4190"
+      - "127.0.0.1:25:25"
+      - "127.0.0.1:587:587"
+
+# Volumes (godata, goetc, dbdata, vmail) are the named volumes from
+# compose.yaml and persist between runs. The test database
+# groupoffice_phpunit is dropped and recreated by the phpunit bootstrap.

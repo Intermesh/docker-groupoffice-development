@@ -1,0 +1,177 @@
+#!/bin/bash
+# Works GroupOffice support tickets assigned to kbot.
+# The host prepares the git checkouts; Claude Code runs inside the persistent
+# groupoffice container of the dev stack (see kbot/README.md), as www-data.
+# Only this script uses Docker; Claude has no Docker or host access.
+# Run as claude-runner from cron, for example every 15 minutes.
+set -euo pipefail
+
+# --- Configuration ---------------------------------------------------------
+WORK_DIR=/srv/claude-work
+DEV_DIR=$WORK_DIR/docker-groupoffice-development
+REPO_DIR=$DEV_DIR/src/master
+PROMPT_FILE=$WORK_DIR/ticket-prompt.md
+# Secrets and personal settings, kept out of this public repository (chmod 600):
+#   CLAUDE_CODE_OAUTH_TOKEN (Claude account, from `claude setup-token`) or
+#   ANTHROPIC_API_KEY; GO_MCP_URL and GO_MCP_API_KEY;
+#   DEFAULT_USERNAME (GroupOffice user to notify when no colleague handed the
+#   ticket over) and ALERT_EMAIL (receives the failure e-mails)
+SECRETS_FILE=$WORK_DIR/secrets.env
+RUN_DIR=$WORK_DIR/run
+LOG_DIR=/var/log/claude
+
+BASE_BRANCH=master
+# Business module repositories inside the checkout, as "path:branch"
+# (path relative to src/master). They are reset to their branch every run.
+MODULE_REPOS=(
+  # "www/go/modules/business:master"
+)
+
+SIGNATURE="Met vriendelijke groet,<br>Intermesh support"
+
+# Claude model (a full model ID, so updates don't switch models unnoticed) and
+# the maximum number of agent turns per run. A run handles up to 3 tickets.
+MODEL=claude-opus-5-5
+MAX_TURNS=200
+
+# How long to wait for the stack after starting it. The first start runs
+# composer and npm (scripts/build.sh) and can take a long time.
+STACK_TIMEOUT=1800
+# ---------------------------------------------------------------------------
+
+export PATH="/usr/local/bin:/usr/bin:/bin"
+
+exec 9>/tmp/claude-tickets.lock
+flock -n 9 || exit 0
+
+RUN_ID=$(date +%Y%m%d-%H%M%S)
+OUT=$LOG_DIR/run-$RUN_ID.json
+mkdir -p "$RUN_DIR" "$LOG_DIR"
+
+# ALERT_EMAIL comes from the secrets file. Until it is known (or when it is
+# missing), the message goes to stderr, which cron mails to the crontab user,
+# and to runs.log.
+ALERT_EMAIL=
+fail() {
+  local msg="Claude ticket run $RUN_ID failed: $1. See $OUT"
+  if [ -n "$ALERT_EMAIL" ]; then
+    echo "$msg" | mail -s "Claude tickets: run failed" "$ALERT_EMAIL"
+  else
+    echo "$msg" >&2
+  fi
+  echo "$(date -Is) $msg" >> "$LOG_DIR/runs.log"
+  exit 1
+}
+
+# Secrets. Read into shell variables but not exported: they are passed only
+# to the docker compose exec call below, not to git or other commands.
+[ -f "$SECRETS_FILE" ] || fail "$SECRETS_FILE is missing"
+[ "$(stat -c %a "$SECRETS_FILE")" = "600" ] || fail "$SECRETS_FILE must be chmod 600"
+# shellcheck source=/dev/null
+. "$SECRETS_FILE"
+ALERT_EMAIL=${ALERT_EMAIL:-}
+for var in GO_MCP_URL GO_MCP_API_KEY DEFAULT_USERNAME ALERT_EMAIL; do
+  [ -n "${!var:-}" ] || fail "$var is not set in $SECRETS_FILE"
+done
+# DEFAULT_USERNAME goes into the prompt through sed below: allow only
+# characters that are safe there and valid in a username.
+[[ "$DEFAULT_USERNAME" =~ ^[A-Za-z0-9._@-]+$ ]] \
+  || fail "DEFAULT_USERNAME in $SECRETS_FILE contains invalid characters"
+# Log in with the Claude account (CLAUDE_CODE_OAUTH_TOKEN) or an API key.
+# Exactly one: Claude Code prefers ANTHROPIC_API_KEY when both are set.
+CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN:-}
+ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -n "$ANTHROPIC_API_KEY" ]; then
+  fail "set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in $SECRETS_FILE, not both"
+elif [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+  AUTH_VAR=CLAUDE_CODE_OAUTH_TOKEN
+elif [ -n "$ANTHROPIC_API_KEY" ]; then
+  AUTH_VAR=ANTHROPIC_API_KEY
+else
+  fail "neither CLAUDE_CODE_OAUTH_TOKEN nor ANTHROPIC_API_KEY is set in $SECRETS_FILE"
+fi
+
+# Clean, current checkout. Ticket branches (claude/ticket-*) are kept.
+# clean -fd without -x keeps ignored files such as www/vendor and
+# node_modules, which the running stack needs.
+reset_repo() {
+  local dir=$1 branch=$2
+  git -C "$dir" fetch -q origin || fail "git fetch failed in $dir"
+  git -C "$dir" reset -q --hard
+  git -C "$dir" clean -q -fd
+  git -C "$dir" checkout -q --detach "origin/$branch"
+}
+
+reset_repo "$REPO_DIR" "$BASE_BRANCH"
+for entry in "${MODULE_REPOS[@]}"; do
+  reset_repo "$REPO_DIR/${entry%%:*}" "${entry##*:}"
+done
+
+# Fill in the prompt for this run. It stays outside the checkout and goes to
+# the container on stdin.
+PROMPT_RUN=$RUN_DIR/prompt-$RUN_ID.md
+trap 'rm -f "$PROMPT_RUN"' EXIT
+sed -e "s|{{BASE_BRANCH}}|$BASE_BRANCH|g" \
+    -e "s|{{RUN_ID}}|$RUN_ID|g" \
+    -e "s|{{DEFAULT_USERNAME}}|$DEFAULT_USERNAME|g" \
+    -e "s|{{SIGNATURE}}|$SIGNATURE|g" \
+    "$PROMPT_FILE" > "$PROMPT_RUN"
+
+# Use the stack in DEV_DIR, including the server's compose.override.yaml.
+cd "$DEV_DIR"
+
+# Start the stack if groupoffice or db isn't running. `up -d` is a no-op for
+# services that already run.
+RUNNING=$(docker compose ps --status running --services 2>/dev/null || true)
+if ! grep -qx groupoffice <<<"$RUNNING" || ! grep -qx db <<<"$RUNNING"; then
+  docker compose up -d >/dev/null 2>&1 || fail "docker compose up -d failed"
+fi
+
+# Wait until the database answers, the vendor dir is built and Apache serves.
+stack_ready() {
+  docker compose exec -T db sh -c 'mariadb-admin ping -h localhost --silent' >/dev/null 2>&1 \
+    && docker compose exec -T groupoffice test -f /usr/local/share/src/www/vendor/autoload.php \
+    && docker compose exec -T groupoffice curl -fsS -o /dev/null http://localhost/ >/dev/null 2>&1
+}
+deadline=$(( $(date +%s) + STACK_TIMEOUT ))
+until stack_ready; do
+  [ "$(date +%s)" -lt "$deadline" ] || fail "the stack was not ready after ${STACK_TIMEOUT}s"
+  sleep 10
+done
+
+# Run the session. `-e NAME` without a value takes the value from this
+# command's environment, so the keys don't appear in the host's process list.
+# The prefix assignments put them in that environment for this command only.
+DEBUG_ENV=()
+[ "${KBOT_DEBUG:-0}" = "1" ] && DEBUG_ENV=(-e KBOT_DEBUG=1)
+rc=0
+CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
+GO_MCP_URL=$GO_MCP_URL GO_MCP_API_KEY=$GO_MCP_API_KEY \
+KBOT_MODEL=$MODEL KBOT_MAX_TURNS=$MAX_TURNS \
+  docker compose exec -T -u www-data \
+    -e "$AUTH_VAR" -e GO_MCP_URL -e GO_MCP_API_KEY \
+    -e KBOT_MODEL -e KBOT_MAX_TURNS "${DEBUG_ENV[@]}" \
+    groupoffice kbot-session < "$PROMPT_RUN" > "$OUT" \
+  || rc=$?
+
+# The last line is the result object, in json and stream-json output alike.
+# Check for the turn limit first: that session also exits with an error.
+SUBTYPE=$(tail -n 1 "$OUT" | jq -r '.subtype // empty' 2>/dev/null || true)
+[ "$SUBTYPE" = "error_max_turns" ] \
+  && fail "the session reached the limit of $MAX_TURNS turns; tickets may be half done"
+[ "$rc" -eq 0 ] || fail "the kbot session exited with an error ($rc)"
+
+# Debug runs (KBOT_DEBUG=1) write stream-json; skip the summary for those
+if [ "${KBOT_DEBUG:-0}" = "1" ]; then
+  echo "Debug run written to $OUT"
+  exit 0
+fi
+
+RESULT=$(jq -r '.result' "$OUT") || fail "output is not valid JSON"
+COUNT=$(echo "$RESULT" | jq 'length' 2>/dev/null) || fail "final message is not a JSON array"
+
+echo "$(date -Is) run $RUN_ID: $COUNT ticket(s)" >> "$LOG_DIR/runs.log"
+if [ "$COUNT" -gt 0 ]; then
+  echo "$RESULT" | jq -r '.[] | "  #\(.ticketId) case \(.case), \(.confidence), @\(.notifiedUser), \(.repository // "-") \(.branch // "-")"' \
+    >> "$LOG_DIR/runs.log"
+fi

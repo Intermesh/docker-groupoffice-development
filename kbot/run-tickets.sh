@@ -167,11 +167,21 @@ if [ "${KBOT_DEBUG:-0}" = "1" ]; then
   exit 0
 fi
 
-RESULT=$(jq -r '.result' "$OUT") || fail "output is not valid JSON"
-COUNT=$(echo "$RESULT" | jq 'length' 2>/dev/null) || fail "final message is not a JSON array"
+RESULT=$(jq -r '.result // empty' "$OUT") || fail "output is not valid JSON"
+
+# The prompt asks for only a JSON array as the final message, but Claude
+# sometimes writes a summary before it or wraps it in a ```json fence. Use the
+# array that starts at the last line beginning with "[" and ignore the rest.
+# The full message stays in $OUT.
+extract_tickets() {
+  grep -v '^[[:space:]]*```' | awk '/^\[/ { buf = ""; keep = 1 } keep { buf = buf $0 "\n" } END { printf "%s", buf }'
+}
+TICKETS=$(printf '%s\n' "$RESULT" | extract_tickets)
+COUNT=$(jq -e 'if type == "array" then length else error("not an array") end' <<<"$TICKETS" 2>/dev/null) \
+  || fail "the final message contains no JSON array"
 
 echo "$(date -Is) run $RUN_ID: $COUNT ticket(s)" >> "$LOG_DIR/runs.log"
 if [ "$COUNT" -gt 0 ]; then
-  echo "$RESULT" | jq -r '.[] | "  #\(.ticketId) case \(.case), \(.confidence), @\(.notifiedUser), \(.repository // "-") \(.branch // "-")"' \
+  jq -r '.[] | "  #\(.ticketId) case \(.case), \(.confidence), @\(.notifiedUser), \(.repository // "-") \(.branch // "-")"' <<<"$TICKETS" \
     >> "$LOG_DIR/runs.log"
 fi

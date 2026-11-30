@@ -234,8 +234,8 @@ A draft that has been sent is no longer in the `"draft"` section, so it doesn't
 show up here.
 
 - Write in the customer's language. In Dutch, address the reader as "u".
-- Keep it short, factual and friendly. Use no marketing language, no emoji and
-  no em dashes.
+- Keep it informal, short, factual and friendly. Use no marketing language, no emoji and
+  no em dashes. Use Hi John.
 - Always write "GroupOffice", with no hyphen.
 - Do not promise release dates or version numbers. For a fix, say it will be
   included in an upcoming update.

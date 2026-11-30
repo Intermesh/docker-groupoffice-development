@@ -25,9 +25,10 @@ BASE_BRANCH=master
 # (path relative to src/master). They are reset to their branch every run.
 MODULE_REPOS=(
   # "www/go/modules/business:master"
+  # "www/promodules:master"
 )
 
-SIGNATURE="Met vriendelijke groet,<br>Intermesh support"
+SIGNATURE="Best regards,<br>Intermesh support"
 
 # Claude model (a full model ID, so updates don't switch models unnoticed) and
 # the maximum number of agent turns per run. A run handles up to 3 tickets.

@@ -170,13 +170,33 @@ fi
 RESULT=$(jq -r '.result // empty' "$OUT") || fail "output is not valid JSON"
 
 # The prompt asks for only a JSON array as the final message, but Claude
-# sometimes writes a summary before it or wraps it in a ```json fence. Use the
-# array that starts at the last line beginning with "[" and ignore the rest.
-# The full message stays in $OUT.
+# sometimes adds an explanation before or after it, or wraps it in a ```json
+# fence. Find the last complete JSON array that starts at the beginning of a
+# line: for each such line, from the last one up, try the lines from there to
+# each line that ends with "]" until jq accepts them as an array. The full
+# message stays in $OUT.
 extract_tickets() {
-  grep -v '^[[:space:]]*```' | awk '/^\[/ { buf = ""; keep = 1 } keep { buf = buf $0 "\n" } END { printf "%s", buf }'
+  local -a lines
+  local n i j cand
+  # Drop fence lines and trailing whitespace
+  mapfile -t lines < <(grep -v '^[[:space:]]*```' | sed 's/[[:space:]]*$//' || true)
+  n=${#lines[@]}
+  for (( i = n - 1; i >= 0; i-- )); do
+    [[ ${lines[i]} == "["* ]] || continue
+    cand=
+    for (( j = i; j < n; j++ )); do
+      cand+="${lines[j]}"$'\n'
+      [[ ${lines[j]} == *"]" ]] || continue
+      if jq -e 'type == "array"' <<<"$cand" >/dev/null 2>&1; then
+        printf '%s' "$cand"
+        return 0
+      fi
+    done
+  done
+  return 1
 }
-TICKETS=$(printf '%s\n' "$RESULT" | extract_tickets)
+TICKETS=$(printf '%s\n' "$RESULT" | extract_tickets) \
+  || fail "the final message contains no JSON array"
 COUNT=$(jq -e 'if type == "array" then length else error("not an array") end' <<<"$TICKETS" 2>/dev/null) \
   || fail "the final message contains no JSON array"
 

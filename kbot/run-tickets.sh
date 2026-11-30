@@ -140,6 +140,14 @@ until stack_ready; do
   sleep 10
 done
 
+# kbot-session and the result schema are baked into the image. If the image
+# predates kbot/result-schema.json, the session runs without --json-schema and
+# returns no structured_output: rebuild with `docker compose build groupoffice`
+# and `docker compose up -d`.
+docker compose exec -T groupoffice sh -c \
+  'test -r /usr/local/share/kbot/result-schema.json && grep -q -- --json-schema /usr/local/bin/kbot-session' \
+  || fail "the groupoffice image is out of date (no result schema in kbot-session); run docker compose build groupoffice && docker compose up -d"
+
 # Run the session. `-e NAME` without a value takes the value from this
 # command's environment, so the keys don't appear in the host's process list.
 # The prefix assignments put them in that environment for this command only.
@@ -175,9 +183,10 @@ jq -e . "$OUT" >/dev/null 2>&1 || fail "output is not valid JSON"
 # Fallback for a result without structured_output (see below): the prompt
 # used to ask for only a JSON array as the final message, but Claude
 # sometimes added an explanation before or after it, or wrapped it in a
-# ```json fence. Find the last complete JSON array that starts at the
-# beginning of a line: for each such line, from the last one up, try the lines
-# from there to each line that ends with "]" until jq accepts them as an array.
+# ```json fence. Find the last complete JSON array, or {"tickets": [...]}
+# object, that starts at the beginning of a line: for each such line, from the
+# last one up, try the lines from there to each line that ends with "]" or "}"
+# until jq accepts them.
 extract_tickets() {
   local -a lines
   local n i j cand
@@ -185,13 +194,14 @@ extract_tickets() {
   mapfile -t lines < <(grep -v '^[[:space:]]*```' | sed 's/[[:space:]]*$//' || true)
   n=${#lines[@]}
   for (( i = n - 1; i >= 0; i-- )); do
-    [[ ${lines[i]} == "["* ]] || continue
+    [[ ${lines[i]} == "["* || ${lines[i]} == "{"* ]] || continue
     cand=
     for (( j = i; j < n; j++ )); do
       cand+="${lines[j]}"$'\n'
-      [[ ${lines[j]} == *"]" ]] || continue
-      if jq -e 'type == "array"' <<<"$cand" >/dev/null 2>&1; then
-        printf '%s' "$cand"
+      [[ ${lines[j]} == *"]" || ${lines[j]} == *"}" ]] || continue
+      # A bare array, or the {"tickets": [...]} object of result-schema.json
+      if jq -e 'if type == "object" then .tickets else . end | type == "array"' <<<"$cand" >/dev/null 2>&1; then
+        jq 'if type == "object" then .tickets else . end' <<<"$cand"
         return 0
       fi
     done

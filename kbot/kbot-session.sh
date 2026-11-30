@@ -35,6 +35,9 @@ die() { echo "kbot-session: $*" >&2; exit 1; }
 [[ "$MAX_TURNS" =~ ^[1-9][0-9]*$ ]] || die "KBOT_MAX_TURNS must be a positive number"
 # Without this file there are no allow or deny rules at all
 [ -r "$MANAGED_SETTINGS" ] || die "$MANAGED_SETTINGS is missing"
+# Without the schema there is no StructuredOutput tool and no structured_output
+jq -e 'type == "object"' "$RESULT_SCHEMA" >/dev/null 2>&1 \
+	|| die "$RESULT_SCHEMA is missing or not valid JSON; rebuild the image"
 
 cd "$SRC_DIR"
 # A checkout made with `git clone --recurse-submodules` has a .git *file* that

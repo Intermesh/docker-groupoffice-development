@@ -30,6 +30,7 @@ affected.
 | `entrypoint.sh` | Entrypoint in front of the dev entrypoint. Runs the first `scripts/build.sh` as `www-data` instead of root. |
 | `kbot-session.sh` | Session script in the container (`/usr/local/bin/kbot-session`). Writes the MCP config, sets the environment and runs `claude -p`. |
 | `managed-settings.json` | Allow and deny rules and other locked settings, installed as Claude Code's managed settings (`/etc/claude-code/managed-settings.json`, root-owned). |
+| `result-schema.json` | JSON Schema of the run result. Claude Code makes Claude return the result in this form (`--json-schema`) and validates it. |
 | `run-tickets.sh` | Host script for cron. The only part that uses Docker. |
 | `ticket-prompt.md` | The prompt. `{{...}}` placeholders are filled in by `run-tickets.sh`. |
 

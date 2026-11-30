@@ -1,0 +1,107 @@
+{
+  "title": "kbot ticket run result",
+  "description": "One entry per ticket handled in this run. An empty list when there was no new work.",
+  "type": "object",
+  "properties": {
+    "tickets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ticketId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "case": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ]
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"main\" or the module path; null when no code was changed"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "testsPassed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "One sentence for the notification e-mail"
+          },
+          "draftCreated": {
+            "type": "boolean"
+          },
+          "notifiedUser": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticketId",
+          "title",
+          "case",
+          "repository",
+          "branch",
+          "commit",
+          "testsPassed",
+          "confidence",
+          "summary",
+          "draftCreated",
+          "notifiedUser"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "tickets"
+  ],
+  "additionalProperties": false
+}

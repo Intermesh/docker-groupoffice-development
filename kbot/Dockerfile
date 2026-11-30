@@ -65,6 +65,9 @@ RUN ln -s /home/kbot/.local/bin/claude /usr/local/bin/claude
 RUN install -d -m 755 /etc/claude-code
 COPY --chmod=755 kbot-session.sh /usr/local/bin/kbot-session
 COPY --chmod=644 managed-settings.json /etc/claude-code/managed-settings.json
+# JSON Schema of the session result (--json-schema in kbot-session)
+RUN install -d -m 755 /usr/local/share/kbot
+COPY --chmod=644 result-schema.json /usr/local/share/kbot/result-schema.json
 
 # Runs the first build as www-data, then the dev entrypoint as before.
 # Setting ENTRYPOINT resets the inherited CMD, so CMD is repeated.

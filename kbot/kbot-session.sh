@@ -14,6 +14,9 @@ set -euo pipefail
 SRC_DIR=/usr/local/share/src
 # Root-owned managed settings with the allow and deny rules (kbot/Dockerfile)
 MANAGED_SETTINGS=/etc/claude-code/managed-settings.json
+# JSON Schema the final result must match; Claude Code validates it and puts
+# the result in "structured_output"
+RESULT_SCHEMA=/usr/local/share/kbot/result-schema.json
 # Matches the Read deny rule in the managed settings
 SECRETS_DIR=/home/kbot/.kbot-secrets
 # Model and turn limit; run-tickets.sh passes its own values
@@ -92,12 +95,15 @@ fi
 # ignored. --setting-sources user also skips .claude/ settings in the
 # repository. dontAsk denies every tool call that no allow rule covers instead
 # of waiting for a prompt nobody answers. --max-turns ends a session that runs
-# away; the result then has subtype error_max_turns.
+# away; the result then has subtype error_max_turns. --json-schema makes
+# Claude return the result through the StructuredOutput tool, validated against
+# the schema; it takes the schema inline, not as a file.
 # Not exec: the EXIT trap must still remove the MCP config afterwards.
 set +e
 claude -p \
 	--model "$MODEL" \
 	--max-turns "$MAX_TURNS" \
+	--json-schema "$(jq -c . "$RESULT_SCHEMA")" \
 	--setting-sources user \
 	--permission-mode dontAsk \
 	--mcp-config "$MCP_CONFIG" --strict-mcp-config \

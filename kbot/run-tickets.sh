@@ -159,6 +159,8 @@ KBOT_MODEL=$MODEL KBOT_MAX_TURNS=$MAX_TURNS \
 SUBTYPE=$(tail -n 1 "$OUT" | jq -r '.subtype // empty' 2>/dev/null || true)
 [ "$SUBTYPE" = "error_max_turns" ] \
   && fail "the session reached the limit of $MAX_TURNS turns; tickets may be half done"
+[ "$SUBTYPE" = "error_max_structured_output_retries" ] \
+  && fail "Claude did not return a result that matches kbot/result-schema.json; the tickets were probably handled, check them"
 [ "$rc" -eq 0 ] || fail "the kbot session exited with an error ($rc)"
 
 # Debug runs (KBOT_DEBUG=1) write stream-json; skip the summary for those
@@ -167,14 +169,14 @@ if [ "${KBOT_DEBUG:-0}" = "1" ]; then
   exit 0
 fi
 
-RESULT=$(jq -r '.result // empty' "$OUT") || fail "output is not valid JSON"
+jq -e . "$OUT" >/dev/null 2>&1 || fail "output is not valid JSON"
 
-# The prompt asks for only a JSON array as the final message, but Claude
-# sometimes adds an explanation before or after it, or wraps it in a ```json
-# fence. Find the last complete JSON array that starts at the beginning of a
-# line: for each such line, from the last one up, try the lines from there to
-# each line that ends with "]" until jq accepts them as an array. The full
-# message stays in $OUT.
+# Fallback for a result without structured_output (see below): the prompt
+# used to ask for only a JSON array as the final message, but Claude
+# sometimes added an explanation before or after it, or wrapped it in a
+# ```json fence. Find the last complete JSON array that starts at the
+# beginning of a line: for each such line, from the last one up, try the lines
+# from there to each line that ends with "]" until jq accepts them as an array.
 extract_tickets() {
   local -a lines
   local n i j cand
@@ -195,10 +197,18 @@ extract_tickets() {
   done
   return 1
 }
-TICKETS=$(printf '%s\n' "$RESULT" | extract_tickets) \
-  || fail "the final message contains no JSON array"
+# The result, validated by Claude Code against kbot/result-schema.json
+# (--json-schema in kbot-session). If it is missing, fall back to the JSON
+# array in the final message and note that in runs.log.
+if jq -e '.structured_output.tickets | type == "array"' "$OUT" >/dev/null 2>&1; then
+  TICKETS=$(jq '.structured_output.tickets' "$OUT")
+else
+  echo "$(date -Is) run $RUN_ID: no structured_output, using the final message" >> "$LOG_DIR/runs.log"
+  TICKETS=$(jq -r '.result // empty' "$OUT" | extract_tickets) \
+    || fail "the result has no structured_output and the final message contains no JSON array"
+fi
 COUNT=$(jq -e 'if type == "array" then length else error("not an array") end' <<<"$TICKETS" 2>/dev/null) \
-  || fail "the final message contains no JSON array"
+  || fail "the result is not a JSON array"
 
 echo "$(date -Is) run $RUN_ID: $COUNT ticket(s)" >> "$LOG_DIR/runs.log"
 if [ "$COUNT" -gt 0 ]; then

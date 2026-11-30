@@ -49,7 +49,8 @@
       "mcp__groupoffice__describe_entity",
       "mcp__groupoffice__jmap_read",
       "mcp__groupoffice__jmap_write",
-      "mcp__groupoffice__get_blob"
+      "mcp__groupoffice__get_blob",
+      "StructuredOutput"
     ],
     "deny": [
       "Bash(git push*)",

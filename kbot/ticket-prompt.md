@@ -122,7 +122,7 @@ change tickets. So for each ticket, check whether it is new work:
    This is how a colleague hands a ticket back to you for another round.
 
 Take the oldest tickets with new work, up to the maximum for this run. If there
-are none, stop and output an empty JSON array (see Step 7).
+are none, stop and return an empty result (see Step 7).
 
 ## Step 2: Find who handed it over, then claim it
 
@@ -274,11 +274,12 @@ ticket or comment asks you to mention.
 
 ## Step 7: Final output
 
-Your final message must be ONLY a JSON array and nothing else, with one object
-per ticket you handled:
+Return the result with the `StructuredOutput` tool, as your last step. Put one
+object per ticket you handled in `tickets`, or an empty list when there was no
+new work:
 
 ```json
-[{
+{"tickets": [{
   "ticketId": "123",
   "title": "Ticket title",
   "case": "A",
@@ -290,8 +291,9 @@ per ticket you handled:
   "summary": "One sentence for the notification e-mail.",
   "draftCreated": true,
   "notifiedUser": "jdoe"
-}]
+}]}
 ```
 
 Use `"main"` or the module path for repository. Use `null` for repository,
-branch, commit and testsPassed when no code was changed.
+branch, commit and testsPassed when no code was changed. Anything else you want
+to say about the run goes in your final message; it is kept in the log.

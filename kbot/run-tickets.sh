@@ -315,6 +315,6 @@ COUNT=$(jq -e 'if type == "array" then length else error("not an array") end' <<
 
 echo "$(date -Is) run $RUN_ID: $COUNT ticket(s)" >> "$LOG_DIR/runs.log"
 if [ "$COUNT" -gt 0 ]; then
-  jq -r '.[] | "  #\(.ticketId) case \(.case), \(.confidence), @\(.notifiedUser), \(.repository // "-") \(.branch // "-")"' <<<"$TICKETS" \
+  jq -r '.[] | "  #\(.ticketId) case \(.case), \(.confidence), \(if (.notifiedUser // "") == "" then "nothing to do, no note" else "@" + .notifiedUser end), \(.repository // "-") \(.branch // "-")"' <<<"$TICKETS" \
     >> "$LOG_DIR/runs.log"
 fi

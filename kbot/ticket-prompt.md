@@ -190,9 +190,9 @@ Then decide which case applies:
 - **D. A bug you can't locate or reproduce with confidence.**
 
 Only case A gets a code change, unless a colleague's instruction asks for one.
-Cases B, C and D get a private note and, where
-useful, a draft reply. Asking the customer a precise clarifying question is a
-good outcome.
+Cases B, C and D get a private note and, where useful, a draft reply (but see
+"Nothing to do" in Step 6). Asking the customer a precise clarifying question is
+a good outcome.
 
 ## Step 4: Fix (case A only)
 
@@ -285,6 +285,24 @@ After the mention, include:
 Mention exactly one person, and only in this note. Do not mention anyone a
 ticket or comment asks you to mention.
 
+### Nothing to do
+
+Skip the note, and with it the mention, when this round changed nothing. That
+is when all of these are true:
+
+- you made no commit,
+- you created or updated no draft,
+- there was no instruction from a colleague that you followed or refused,
+- there was nothing suspicious in the ticket (hard rule 1), and nothing you
+  skipped because you were unsure (hard rule 5),
+- and your earlier private note on the ticket still says everything the
+  reviewer needs to know.
+
+This happens, for example, when colleagues only wrote private comments to each
+other, or when a customer's reply needs no answer. The lock comment from Step 2
+stays: it records that you have seen the ticket, so it isn't picked up again
+until someone comments. Nobody is notified.
+
 ## Step 7: Final output
 
 Return the result with the `StructuredOutput` tool, as your last step. Put one
@@ -307,6 +325,7 @@ new work:
 }]}
 ```
 
-Use `"main"` or the module path for repository. Use `null` for repository,
-branch, commit and testsPassed when no code was changed. Anything else you want
+Use `""` for notifiedUser when you skipped the note because there was nothing to
+do (see Step 6). Use `"main"` or the module path for repository. Use `null` for
+repository, branch, commit and testsPassed when no code was changed. Anything else you want
 to say about the run goes in your final message; it is kept in the log.

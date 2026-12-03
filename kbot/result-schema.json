@@ -80,7 +80,8 @@
             "type": "boolean"
           },
           "notifiedUser": {
-            "type": "string"
+            "type": "string",
+            "description": "Username mentioned in the private note; empty when there was nothing to do and no note was written"
           }
         },
         "required": [

@@ -27,8 +27,8 @@ BASE_BRANCH=master
 # Business module repositories inside the checkout, as "path:branch"
 # (path relative to src/master). They are reset to their branch every run.
 MODULE_REPOS=(
-  # "www/go/modules/business:master"
-  # "www/promodules:master"
+   "www/go/modules/business:master"
+   "www/promodules:master"
 )
 
 SIGNATURE="Best regards,<br>Intermesh support"

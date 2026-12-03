@@ -82,6 +82,9 @@ export GIT_AUTHOR_EMAIL="${KBOT_GIT_EMAIL:-kbot@intermesh.nl}"
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
 export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 export GIT_TERMINAL_PROMPT=0
+# No editor: `git rebase --continue` would otherwise open one without a
+# terminal and hang the session.
+export GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true
 export GIT_CONFIG_COUNT=3
 export GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
 export GIT_CONFIG_KEY_1=core.pager GIT_CONFIG_VALUE_1=cat

@@ -200,11 +200,24 @@ good outcome.
    business module repository under `www/go/modules/business/`. Run the git
    commands below in that repository, with `git -C <path>` for a module
    repository.
-2. If the branch `claude/ticket-<id>` already exists there (an earlier round),
-   continue on it with `git checkout claude/ticket-<id>`, so earlier commits are
-   kept. Otherwise create it from the current commit with
-   `git checkout -b claude/ticket-<id>`. The checkout was reset to the latest
-   {{BASE_BRANCH}} before this run.
+2. Start from the latest upstream code. Before this run, every repository was
+   fetched and `origin/<branch>` points to the latest commit of its base branch:
+   `origin/{{BASE_BRANCH}}` for the main repository, and for the business module
+   repositories: {{MODULE_BRANCHES}}. Below, `<base>` means that
+   `origin/<branch>` of the repository you work in. You can't fetch yourself.
+   1. Make sure the working tree is clean (`git status`). Undo anything left
+      over from an earlier ticket in this run with `git restore`.
+   2. If the branch `claude/ticket-<id>` already exists there (an earlier
+      round), continue on it with `git checkout claude/ticket-<id>`, so earlier
+      commits are kept. Then bring it up to date with `git rebase <base>`. If
+      the rebase stops on a conflict, resolve it when that is small and clearly
+      right (`git add` the files, then `git rebase --continue`). Otherwise run
+      `git rebase --abort`, continue on the old base, and say so in the private
+      note.
+   3. Otherwise create the branch from the base with
+      `git checkout -b claude/ticket-<id> <base>`, never from the current
+      commit. After an earlier ticket in this run, the current commit is that
+      ticket's branch.
 3. Follow the conventions in CLAUDE.md. Keep the change as small as possible and
    do not refactor unrelated code.
 4. Add or adjust a test when that is practical. Run the relevant tests (see

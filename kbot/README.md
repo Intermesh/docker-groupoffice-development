@@ -75,6 +75,16 @@ supports `service:` build contexts (tested with Compose 5.7 and Docker 29).
   config and `/etc/groupoffice`, and editing `.git/` and `.claude/`.
 - Git hooks, the pager and credential helpers are switched off through
   `GIT_CONFIG_COUNT`, which the repository's `.git/config` can't override.
+- The container can write to `src/master/.git`, and `run-tickets.sh` runs git
+  there on the host as `claude-runner` (fetch, reset, checkout). A planted hook
+  or config entry (`core.sshCommand`, `core.fsmonitor`, a filter driver, ...)
+  would run on the host. So before every git command, `run-tickets.sh`
+  replaces `.git/config` with a trusted copy in `/srv/claude-work/git-config/`
+  (saved with `--save-git-config`). It also turns off hooks, fsmonitor and
+  credential helpers through `GIT_CONFIG_COUNT`, and refuses a repository with
+  a symlink in its path or in `.git`. One gap remains: a process that keeps
+  running in the container could change `.git/config` again between the
+  restore and the git command.
 - The rules are Claude Code's managed settings, root-owned, so a session can't
   change them. They rank above every other settings source and lock down:
   - `allowManagedPermissionRulesOnly`: allow and deny rules come only from
@@ -198,6 +208,21 @@ These steps assume a host user `claude-runner` in the `docker` group that owns
    Don't put the prompt anywhere in `src/master`: `run-tickets.sh` resets and
    cleans that checkout.
 
+   Save the trusted git configs. `run-tickets.sh` restores them before every
+   git command on the host and refuses to run without them. Check each
+   `.git/config` first. On a server where kbot has already run, look for
+   anything unexpected, such as `core.sshCommand`, `core.fsmonitor`,
+   `include`, `filter.*`, `*.uploadpack` or `core.hooksPath`:
+
+   ```bash
+   git config --file /srv/claude-work/docker-groupoffice-development/src/master/.git/config --list
+   /srv/claude-work/docker-groupoffice-development/kbot/run-tickets.sh --save-git-config
+   ```
+
+   Run it again after you add a repository to `MODULE_REPOS` or change a
+   repository's config yourself. Otherwise `run-tickets.sh` overwrites your
+   change.
+
 7. **Cron**, in `/etc/cron.d/kbot`. `mail` must work for the failure e-mails.
 
    ```cron
@@ -243,7 +268,10 @@ Set these in the configuration block of `run-tickets.sh`:
   image. Pin a version with `--build-arg CLAUDE_VERSION=<version>`, or add it to
   `args` in `compose.override.yaml`.
 
-- **`src/master`** is reset to `origin/master` at the start of every run. After
+- **`src/master`** is reset to `origin/master` at the start of every run. A
+  new ticket branch starts at `origin/master`, and a ticket branch from an
+  earlier round is rebased onto it before kbot continues (or left on its old
+  base if the rebase conflicts; the private note says so). After
   a large change, for example new composer packages or frontend changes, rebuild
   in the container:
 
@@ -291,6 +319,9 @@ git fetch kbot
 git log --oneline master..kbot/claude/ticket-12345
 git diff master...kbot/claude/ticket-12345
 ```
+
+kbot rebases a ticket branch onto the latest `master` when it works the
+ticket again, so `git fetch kbot` can show a forced update for that branch.
 
 For a business module, add a remote to that module repository the same way,
 with its path under `src/master/www/go/modules/business/`.

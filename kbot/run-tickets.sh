@@ -18,6 +18,9 @@ PROMPT_FILE=$WORK_DIR/ticket-prompt.md
 #   ticket over) and ALERT_EMAIL (receives the failure e-mails)
 SECRETS_FILE=$WORK_DIR/secrets.env
 RUN_DIR=$WORK_DIR/run
+# Trusted copies of the .git/config of every repository, outside the
+# directories the container can write to. Saved with --save-git-config.
+GIT_CONFIG_DIR=$WORK_DIR/git-config
 LOG_DIR=/var/log/claude
 
 BASE_BRANCH=master
@@ -44,6 +47,87 @@ export PATH="/usr/local/bin:/usr/bin:/bin"
 
 exec 9>/tmp/claude-tickets.lock
 flock -n 9 || exit 0
+
+# --- Git on the host ---------------------------------------------------------
+# The container (www-data, the same UID as claude-runner) can write to every
+# file in src/master, including .git. Code that Claude runs there could plant a
+# hook, or a .git/config entry that runs a command (core.sshCommand,
+# core.fsmonitor, a filter driver, remote.*.uploadpack, include.path, ...).
+# Git commands this script runs would then run that command on the host, as
+# claude-runner. So host_git:
+# - refuses a repository whose path or .git is a symlink, or whose .git
+#   points elsewhere (a .git file, .git/commondir),
+# - replaces .git/config with the trusted copy in GIT_CONFIG_DIR before every
+#   call (rename, so a planted symlink is replaced, not followed),
+# - and switches hooks, fsmonitor, credential helpers and the ext transport off
+#   through GIT_CONFIG_COUNT, which outranks every config file.
+
+# Path of the trusted config for a repository directory
+trusted_config() {
+  local rel=${1#"$REPO_DIR"}
+  rel=${rel#/}
+  echo "$GIT_CONFIG_DIR/$(tr / _ <<<"${rel:-main}").config"
+}
+
+# Fail unless dir is a plain git work tree: no symlink in its path, .git a
+# real directory that holds its own config.
+check_repo_dir() {
+  local dir=$1
+  [ "$(realpath -e -- "$dir" 2>/dev/null)" = "$dir" ] \
+    || fail "$dir does not exist or its path contains a symlink"
+  [ -d "$dir/.git" ] && [ ! -L "$dir/.git" ] \
+    || fail "$dir/.git is not a directory"
+  [ ! -e "$dir/.git/commondir" ] && [ ! -L "$dir/.git/commondir" ] \
+    || fail "$dir/.git/commondir exists; kbot repositories can't be linked work trees"
+  # A symlink in .git (objects, refs, ...) would make fetch write elsewhere
+  [ -z "$(find "$dir/.git" -type l -print -quit)" ] \
+    || fail "$dir/.git contains a symlink"
+}
+
+host_git() {
+  local dir=$1 trusted tmp
+  shift
+  check_repo_dir "$dir"
+  trusted=$(trusted_config "$dir")
+  [ -f "$trusted" ] \
+    || fail "no trusted git config for $dir: check its .git/config, then run $0 --save-git-config"
+  tmp=$(mktemp "$dir/.git/config.kbot-XXXXXX") || fail "can't write to $dir/.git"
+  cat "$trusted" > "$tmp"
+  mv -fT -- "$tmp" "$dir/.git/config" || fail "can't restore $dir/.git/config"
+  GIT_CONFIG_COUNT=5 \
+  GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+  GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false \
+  GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2= \
+  GIT_CONFIG_KEY_3=protocol.ext.allow GIT_CONFIG_VALUE_3=never \
+  GIT_CONFIG_KEY_4=core.pager GIT_CONFIG_VALUE_4=cat \
+  GIT_TERMINAL_PROMPT=0 \
+    git -C "$dir" "$@"
+}
+
+# All repositories this script runs git in
+REPO_DIR=$(realpath -e -- "$REPO_DIR") || { echo "$REPO_DIR does not exist" >&2; exit 1; }
+REPO_DIRS=("$REPO_DIR")
+for entry in "${MODULE_REPOS[@]}"; do
+  REPO_DIRS+=("$REPO_DIR/${entry%%:*}")
+done
+
+# One-time setup, and after you change a repository's config on purpose:
+# save the current .git/config of every repository as the trusted copy.
+# Check them first (git config --file <repo>/.git/config --list).
+if [ "${1:-}" = "--save-git-config" ]; then
+  fail() { echo "$1" >&2; exit 1; }
+  install -d -m 700 "$GIT_CONFIG_DIR"
+  for dir in "${REPO_DIRS[@]}"; do
+    check_repo_dir "$dir"
+    # A symlink could point to any file of claude-runner, such as an ssh key
+    [ -f "$dir/.git/config" ] && [ ! -L "$dir/.git/config" ] \
+      || fail "$dir/.git/config is not a regular file"
+    install -m 600 -- "$dir/.git/config" "$(trusted_config "$dir")"
+    echo "Saved $(trusted_config "$dir") from $dir/.git/config"
+  done
+  exit 0
+fi
+# ---------------------------------------------------------------------------
 
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 OUT=$LOG_DIR/run-$RUN_ID.json
@@ -97,10 +181,10 @@ fi
 # node_modules, which the running stack needs.
 reset_repo() {
   local dir=$1 branch=$2
-  git -C "$dir" fetch -q origin || fail "git fetch failed in $dir"
-  git -C "$dir" reset -q --hard
-  git -C "$dir" clean -q -fd
-  git -C "$dir" checkout -q --detach "origin/$branch"
+  host_git "$dir" fetch -q origin || fail "git fetch failed in $dir"
+  host_git "$dir" reset -q --hard
+  host_git "$dir" clean -q -fd
+  host_git "$dir" checkout -q --detach "origin/$branch"
 }
 
 reset_repo "$REPO_DIR" "$BASE_BRANCH"
@@ -112,7 +196,13 @@ done
 # the container on stdin.
 PROMPT_RUN=$RUN_DIR/prompt-$RUN_ID.md
 trap 'rm -f "$PROMPT_RUN"' EXIT
+MODULE_BRANCHES=
+for entry in "${MODULE_REPOS[@]}"; do
+  MODULE_BRANCHES+="${MODULE_BRANCHES:+, }\`${entry%%:*}\`: \`origin/${entry##*:}\`"
+done
+MODULE_BRANCHES=${MODULE_BRANCHES:-\`origin/$BASE_BRANCH\`}
 sed -e "s|{{BASE_BRANCH}}|$BASE_BRANCH|g" \
+    -e "s|{{MODULE_BRANCHES}}|$MODULE_BRANCHES|g" \
     -e "s|{{RUN_ID}}|$RUN_ID|g" \
     -e "s|{{DEFAULT_USERNAME}}|$DEFAULT_USERNAME|g" \
     -e "s|{{SIGNATURE}}|$SIGNATURE|g" \
@@ -140,13 +230,15 @@ until stack_ready; do
   sleep 10
 done
 
-# kbot-session and the result schema are baked into the image. If the image
-# predates kbot/result-schema.json, the session runs without --json-schema and
-# returns no structured_output: rebuild with `docker compose build groupoffice`
-# and `docker compose up -d`.
+# kbot-session, the result schema and the managed settings are baked into the
+# image. If the image predates kbot/result-schema.json, the session runs
+# without --json-schema and returns no structured_output. If it predates
+# rebasing ticket branches, `git rebase` is denied or hangs on an editor.
+# Rebuild with `docker compose build groupoffice` and `docker compose up -d`.
 docker compose exec -T groupoffice sh -c \
-  'test -r /usr/local/share/kbot/result-schema.json && grep -q -- --json-schema /usr/local/bin/kbot-session' \
-  || fail "the groupoffice image is out of date (no result schema in kbot-session); run docker compose build groupoffice && docker compose up -d"
+  'test -r /usr/local/share/kbot/result-schema.json && grep -q -- --json-schema /usr/local/bin/kbot-session \
+   && grep -q GIT_EDITOR /usr/local/bin/kbot-session && grep -q "git rebase" /etc/claude-code/managed-settings.json' \
+  || fail "the groupoffice image is out of date (kbot-session or managed settings); run docker compose build groupoffice && docker compose up -d"
 
 # Run the session. `-e NAME` without a value takes the value from this
 # command's environment, so the keys don't appear in the host's process list.

@@ -224,8 +224,8 @@ a good outcome.
    Environment) and `php -l` on changed PHP files.
 5. Commit with a message in the team's style, ending with the ticket number,
    for example `Fixed: Calendar filter matched descriptions #38212`. Use one
-   commit per ticket. Do not commit CHANGELOG.md. Put the changelog line you
-   propose in the private note instead.
+   commit per ticket. Leave CHANGELOG.md alone: don't edit or commit it. The
+   changelog line goes only in the private note (see Step 6).
 6. If the tests fail and you can't fix them, still commit, but state this clearly
    in the private note and set confidence to low.
 
@@ -273,8 +273,14 @@ After the mention, include:
 
 - Case (A, B, C or D) and a two-to-three sentence analysis of the cause
 - For a code change: the repository, the branch name, the commit hash, the files
-  changed, the proposed CHANGELOG line, and how you
-  tested
+  changed, and how you tested
+- For a code change: a changelog line, always, on its own line so it can be
+  copied as is into CHANGELOG.md. Use the format of CHANGELOG.md: a dash, the
+  module name, a colon, then what the user notices, in English, ending with the
+  ticket number. Describe the effect for the user, not the code, for example
+  `- Calendar: the filter also matched the description of events #38212`.
+  When an earlier round already committed on the branch, write one line that
+  covers the whole change.
 - Confidence: high, medium or low, with one sentence explaining why
 - Risks or side effects the reviewer should check
 - Whether a draft reply is waiting for review

@@ -147,6 +147,16 @@ fail() {
   echo "$(date -Is) $msg" >> "$LOG_DIR/runs.log"
   exit 1
 }
+# Like fail, but the run continues
+warn() {
+  local msg="Claude ticket run $RUN_ID: $1"
+  if [ -n "$ALERT_EMAIL" ]; then
+    echo "$msg" | mail -s "Claude tickets: warning" "$ALERT_EMAIL"
+  else
+    echo "$msg" >&2
+  fi
+  echo "$(date -Is) $msg" >> "$LOG_DIR/runs.log"
+}
 
 # Secrets. Read into shell variables but not exported: they are passed only
 # to the docker compose exec call below, not to git or other commands.
@@ -179,9 +189,22 @@ fi
 # Clean, current checkout. Ticket branches (claude/ticket-*) are kept.
 # clean -fd without -x keeps ignored files such as www/vendor and
 # node_modules, which the running stack needs.
+# Changes a session didn't commit are stashed first, never thrown away, and
+# reported (#38474: a denied commit was wiped by the next run). Submodules are
+# left out: reset doesn't touch their work trees, and in src/master they often
+# point to another commit than the one recorded.
 reset_repo() {
-  local dir=$1 branch=$2
+  local dir=$1 branch=$2 head
   host_git "$dir" fetch -q origin || fail "git fetch failed in $dir"
+  if [ -n "$(host_git "$dir" status --porcelain --ignore-submodules=all)" ]; then
+    head=$(host_git "$dir" rev-parse --abbrev-ref HEAD)
+    GIT_AUTHOR_NAME=kbot GIT_AUTHOR_EMAIL=kbot@intermesh.nl \
+    GIT_COMMITTER_NAME=kbot GIT_COMMITTER_EMAIL=kbot@intermesh.nl \
+      host_git "$dir" stash push -q --include-untracked \
+        -m "kbot autosave before run $RUN_ID, on $head" \
+      || fail "uncommitted changes in $dir (on $head) could not be stashed; the checkout was not reset"
+    warn "uncommitted changes in $dir (on $head) were stashed before the reset as \"kbot autosave before run $RUN_ID\". See them with: git -C $dir stash list, then git -C $dir stash show -p --include-untracked stash@{N}"
+  fi
   host_git "$dir" reset -q --hard
   host_git "$dir" clean -q -fd
   host_git "$dir" checkout -q --detach "origin/$branch"

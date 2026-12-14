@@ -279,7 +279,10 @@ Set these in the configuration block of `run-tickets.sh`:
   image. Pin a version with `--build-arg CLAUDE_VERSION=<version>`, or add it to
   `args` in `compose.override.yaml`.
 
-- **`src/master`** is reset to `origin/master` at the start of every run. A
+- **`src/master`** is reset to `origin/master` at the start of every run.
+  Changes a session didn't commit are stashed first (`git stash list` shows
+  them as "kbot autosave before run ...") and reported to `ALERT_EMAIL`, so
+  they are never lost. Drop a stash once you have dealt with it. A
   new ticket branch starts at `origin/master`, and a ticket branch from an
   earlier round is rebased onto it before kbot continues (or left on its old
   base if the rebase conflicts; the private note says so). After

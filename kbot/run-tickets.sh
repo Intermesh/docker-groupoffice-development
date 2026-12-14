@@ -233,11 +233,14 @@ done
 # kbot-session, the result schema and the managed settings are baked into the
 # image. If the image predates kbot/result-schema.json, the session runs
 # without --json-schema and returns no structured_output. If it predates
-# rebasing ticket branches, `git rebase` is denied or hangs on an editor.
+# rebasing ticket branches, `git rebase` is denied or hangs on an editor. If it
+# predates git-guard, a commit whose message contains push, remote or config
+# is denied.
 # Rebuild with `docker compose build groupoffice` and `docker compose up -d`.
 docker compose exec -T groupoffice sh -c \
   'test -r /usr/local/share/kbot/result-schema.json && grep -q -- --json-schema /usr/local/bin/kbot-session \
-   && grep -q GIT_EDITOR /usr/local/bin/kbot-session && grep -q "git rebase" /etc/claude-code/managed-settings.json' \
+   && grep -q GIT_EDITOR /usr/local/bin/kbot-session && grep -q "git rebase" /etc/claude-code/managed-settings.json \
+   && test -r /usr/local/share/kbot/git-guard.php && grep -q git-guard /etc/claude-code/managed-settings.json' \
   || fail "the groupoffice image is out of date (kbot-session or managed settings); run docker compose build groupoffice && docker compose up -d"
 
 # Run the session. `-e NAME` without a value takes the value from this

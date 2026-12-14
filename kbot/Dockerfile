@@ -68,6 +68,8 @@ COPY --chmod=644 managed-settings.json /etc/claude-code/managed-settings.json
 # JSON Schema of the session result (--json-schema in kbot-session)
 RUN install -d -m 755 /usr/local/share/kbot
 COPY --chmod=644 result-schema.json /usr/local/share/kbot/result-schema.json
+# PreToolUse hook that denies git push, remote and config (managed-settings.json)
+COPY --chmod=644 git-guard.php /usr/local/share/kbot/git-guard.php
 
 # Runs the first build as www-data, then the dev entrypoint as before.
 # Setting ENTRYPOINT resets the inherited CMD, so CMD is repeated.

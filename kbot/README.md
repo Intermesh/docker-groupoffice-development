@@ -30,6 +30,7 @@ affected.
 | `entrypoint.sh` | Entrypoint in front of the dev entrypoint. Runs the first `scripts/build.sh` as `www-data` instead of root. |
 | `kbot-session.sh` | Session script in the container (`/usr/local/bin/kbot-session`). Writes the MCP config, sets the environment and runs `claude -p`. |
 | `managed-settings.json` | Allow and deny rules and other locked settings, installed as Claude Code's managed settings (`/etc/claude-code/managed-settings.json`, root-owned). |
+| `git-guard.php` | PreToolUse hook in the managed settings that denies `git push`, `git remote`, `git config` and `git -c` (`/usr/local/share/kbot/git-guard.php`). Tested by `git-guard-test.php`. |
 | `result-schema.json` | JSON Schema of the run result. Claude Code makes Claude return the result in this form (`--json-schema`) and validates it. |
 | `run-tickets.sh` | Host script for cron. The only part that uses Docker. |
 | `ticket-prompt.md` | The prompt. `{{...}}` placeholders are filled in by `run-tickets.sh`. |
@@ -70,9 +71,19 @@ supports `service:` build contexts (tested with Compose 5.7 and Docker 29).
 - The session runs with `--permission-mode dontAsk`. Every tool call that no
   allow rule in `managed-settings.json` covers is denied. Allowed: edits in
   `/usr/local/share/src`, a set of `git` subcommands, phpunit, `php -l` and the
-  GroupOffice MCP tools. Denied: every form of `git push`, `git remote`,
-  `git config` and `git -c`, reading the MCP config, `/proc`, Claude's own
-  config and `/etc/groupoffice`, and editing `.git/` and `.claude/`.
+  GroupOffice MCP tools. Denied: `git push`, `git remote`, `git config` and
+  `git -c`, reading the MCP config, `/proc`, Claude's own config and
+  `/etc/groupoffice`, and editing `.git/` and `.claude/`.
+- The git calls are checked by `git-guard.php`, a managed PreToolUse hook,
+  because a permission rule can't do it: its `*` also matches spaces, so
+  `Bash(git * config*)` also denied a commit whose message said "configured"
+  (#38474). The hook splits the command into words, finds the git subcommand
+  after global options such as `-C <path>`, also in `&&`, `;`, pipes and
+  `$(...)`, and denies `push`, `remote`, `config`, `-c`, `--config-env` and
+  `--exec-path`. When it can't parse a command or fails, it denies. The deny
+  rules for commands that start with `git push`, `git remote`, `git config` and
+  `git -c` stay as a second line. Test the hook with
+  `php kbot/git-guard-test.php`.
 - Git hooks, the pager and credential helpers are switched off through
   `GIT_CONFIG_COUNT`, which the repository's `.git/config` can't override.
 - The container can write to `src/master/.git`, and `run-tickets.sh` runs git

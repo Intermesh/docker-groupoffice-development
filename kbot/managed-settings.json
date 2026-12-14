@@ -5,6 +5,19 @@
     "DISABLE_AUTOUPDATER": "1",
     "DISABLE_UPDATES": "1"
   },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/php /usr/local/share/kbot/git-guard.php"
+          }
+        ]
+      }
+    ]
+  },
   "permissions": {
     "defaultMode": "dontAsk",
     "disableBypassPermissionsMode": "disable",
@@ -56,13 +69,9 @@
     ],
     "deny": [
       "Bash(git push*)",
-      "Bash(git * push*)",
       "Bash(git remote*)",
-      "Bash(git * remote*)",
       "Bash(git config*)",
-      "Bash(git * config*)",
       "Bash(git -c *)",
-      "Bash(git * -c *)",
       "Read(//home/kbot/.kbot-secrets/**)",
       "Read(//proc/**)",
       "Read(~/.claude.json)",
